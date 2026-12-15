@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import io
+
+import cv2
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+from PIL import Image
+
+from particle_analyzer import analyze_image
+
+
+st.set_page_config(page_title="ParticleScope", page_icon="🔬", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 2rem; max-width: 1400px;}
+    [data-testid="stMetric"] {background: #101d2b; border: 1px solid #23364b; padding: 1rem; border-radius: 12px;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+st.title("🔬 ParticleScope")
+st.caption("Computer vision for particle counting, sizing, and size distribution analysis.")
+
+with st.sidebar:
+    st.header("Analysis settings")
+    method = st.radio("Segmentation", ["Watershed", "Contours"], help="Watershed can split touching particles when their centers are distinct.")
+    threshold_mode = st.selectbox("Threshold", ["Otsu (automatic)", "Manual"])
+    threshold = st.slider("Manual threshold", 0, 255, 120, disabled=threshold_mode != "Manual")
+    dark_foreground = st.toggle("Particles are darker than the background", value=True)
+    min_area = st.number_input("Minimum particle area (px²)", min_value=1, value=30, step=5)
+    scale = st.number_input("Microns per pixel", min_value=0.0, value=1.0, step=0.1, help="Set from your microscope calibration. Use 1 to report pixel units.")
+    unit = "µm" if scale != 1.0 else "px"
+    st.caption("When scale is 1, dimensions are shown in pixels. Set a calibrated value to report microns.")
+
+uploaded = st.file_uploader("Upload a microscope or particle image", type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"])
+if uploaded is None:
+    st.info("Upload an image to start. For best results, use a well-lit image with particles that contrast against the background.")
+    st.stop()
+
+try:
+    image_rgb = np.asarray(Image.open(uploaded).convert("RGB"))
+except Exception as exc:
+    st.error(f"Could not read this image: {exc}")
+    st.stop()
+
+with st.spinner("Segmenting particles…"):
+    result = analyze_image(
+        image_rgb,
+        method=method.lower(),
+        threshold=None if threshold_mode.startswith("Otsu") else threshold,
+        dark_foreground=dark_foreground,
+        min_area=float(min_area),
+    )
+
+particles = result.particles.copy()
+if particles.empty:
+    st.warning("No particles matched these settings. Try another threshold or a lower minimum area.")
+else:
+    particles["area"] = particles["area_px2"] * scale**2
+    particles["equivalent_diameter"] = particles["equivalent_diameter_px"] * scale
+    particles["major_axis"] = particles["major_axis_px"] * scale
+    particles["minor_axis"] = particles["minor_axis_px"] * scale
+
+count_col, mean_col, median_col, area_col = st.columns(4)
+count_col.metric("Particles", f"{len(particles):,}")
+mean_col.metric(f"Mean diameter ({unit})", f"{particles['equivalent_diameter'].mean():.2f}" if len(particles) else "—")
+median_col.metric(f"Median diameter ({unit})", f"{particles['equivalent_diameter'].median():.2f}" if len(particles) else "—")
+area_col.metric(f"Total area ({unit}²)", f"{particles['area'].sum():,.1f}" if len(particles) else "—")
+
+left, right = st.columns([1.15, 1])
+with left:
+    st.subheader("Segmentation overlay")
+    st.image(result.overlay_rgb, use_container_width=True)
+    st.caption(f"{method} segmentation · threshold {result.threshold_value} · minimum area {min_area} px²")
+with right:
+    st.subheader("Particle size distribution")
+    if len(particles):
+        fig = px.histogram(particles, x="equivalent_diameter", nbins=24, labels={"equivalent_diameter": f"Equivalent diameter ({unit})", "count": "Particles"}, opacity=0.85)
+        fig.update_layout(margin=dict(l=10, r=10, t=20, b=10), showlegend=False, bargap=0.08)
+        st.plotly_chart(fig, use_container_width=True)
+        sizes = np.sort(particles["equivalent_diameter"].to_numpy())
+        cumulative = np.arange(1, len(sizes) + 1) / len(sizes) * 100
+        cdf = px.line(x=sizes, y=cumulative, labels={"x": f"Equivalent diameter ({unit})", "y": "Cumulative particles (%)"})
+        cdf.update_layout(margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(cdf, use_container_width=True)
+    else:
+        st.write("Distribution appears when particles are detected.")
+
+st.subheader("Particle measurements")
+if len(particles):
+    display = particles[["particle_id", "area", "equivalent_diameter", "major_axis", "minor_axis", "aspect_ratio", "centroid_x_px", "centroid_y_px"]].rename(columns={
+        "particle_id": "Particle", "area": f"Area ({unit}²)", "equivalent_diameter": f"Eq. diameter ({unit})",
+        "major_axis": f"Major axis ({unit})", "minor_axis": f"Minor axis ({unit})", "aspect_ratio": "Aspect ratio",
+        "centroid_x_px": "Centroid X (px)", "centroid_y_px": "Centroid Y (px)",
+    })
+    st.dataframe(display.round(3), use_container_width=True, hide_index=True)
+    csv = particles.to_csv(index=False).encode("utf-8")
+    st.download_button("Download measurements as CSV", data=csv, file_name="particle_measurements.csv", mime="text/csv")
+
+with st.expander("How to interpret these measurements"):
+    st.markdown("Equivalent diameter is the diameter of a circle with the same measured area. Aspect ratio is major axis divided by minor axis. Watershed can separate touching particles, but results depend on image contrast and threshold settings. Calibrate microns per pixel against a stage micrometer before interpreting physical sizes.")
