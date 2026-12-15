@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import io
-
 import cv2
 import numpy as np
 import pandas as pd
@@ -33,9 +31,18 @@ with st.sidebar:
     threshold = st.slider("Manual threshold", 0, 255, 120, disabled=threshold_mode != "Manual")
     dark_foreground = st.toggle("Particles are darker than the background", value=True)
     min_area = st.number_input("Minimum particle area (px²)", min_value=1, value=30, step=5)
-    scale = st.number_input("Microns per pixel", min_value=0.0, value=1.0, step=0.1, help="Set from your microscope calibration. Use 1 to report pixel units.")
-    unit = "µm" if scale != 1.0 else "px"
-    st.caption("When scale is 1, dimensions are shown in pixels. Set a calibrated value to report microns.")
+    use_calibration = st.checkbox("Apply micron calibration", value=False)
+    microns_per_pixel = st.number_input(
+        "Microns per pixel",
+        min_value=0.000001,
+        value=0.4,
+        step=0.1,
+        disabled=not use_calibration,
+        help="Set from your microscope calibration.",
+    )
+    scale = microns_per_pixel if use_calibration else 1.0
+    unit = "µm" if use_calibration else "px"
+    st.caption("Turn on calibration to show physical dimensions; otherwise the app reports pixels.")
 
 uploaded = st.file_uploader("Upload a microscope or particle image", type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"])
 if uploaded is None:
