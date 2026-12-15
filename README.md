@@ -5,6 +5,7 @@ ParticleScope analyzes microscope and optical images with OpenCV. It detects par
 ## Features
 
 - Upload an image and adjust threshold and minimum particle area.
+- Choose contours, watershed, or YOLOv8-seg with particle-trained weights.
 - View a numbered segmentation overlay.
 - Measure particle area, equivalent diameter, axes, aspect ratio, and centroid.
 - View size distribution charts and download measurements as CSV.
@@ -20,10 +21,16 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
+YOLOv8 support is optional. Install it when you want to use a trusted segmentation model:
+
+```powershell
+python -m pip install -r requirements-yolo.txt
+```
+
 ## Calibration
 
 Set **Microns per pixel** to the known distance in microns divided by its measured pixel length. Leave it at `1` to work in pixels.
 
 ## Limitations
 
-This version analyzes still images. Watershed may over-split or miss touching particles, so check the overlay and adjust the threshold. YOLOv8 and video analysis are not included yet.
+This version analyzes still images. Watershed may over-split or miss touching particles, so check the overlay and adjust the threshold. YOLOv8 needs weights trained for the particles you want to measure; generic weights may not detect microscope samples. Video analysis is not included yet.

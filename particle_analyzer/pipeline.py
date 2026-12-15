@@ -11,7 +11,7 @@ import pandas as pd
 class AnalysisResult:
     particles: pd.DataFrame
     overlay_rgb: np.ndarray
-    threshold_value: int
+    threshold_value: int | None
 
 
 def _threshold(gray: np.ndarray, value: int | None, dark_foreground: bool) -> tuple[np.ndarray, int]:
@@ -69,6 +69,30 @@ def _shape_metrics(mask: np.ndarray) -> dict[str, float] | None:
     }
 
 
+def _make_result(
+    image_rgb: np.ndarray,
+    records: list[dict[str, float]],
+    masks: list[np.ndarray],
+    threshold_value: int | None,
+) -> AnalysisResult:
+    order = sorted(range(len(records)), key=lambda i: (records[i]["centroid_y_px"], records[i]["centroid_x_px"]))
+    rows: list[dict[str, float | int]] = []
+    overlay = image_rgb.copy()
+    for particle_id, index in enumerate(order, start=1):
+        row = {"particle_id": particle_id, **records[index]}
+        rows.append(row)
+        mask = masks[index]
+        color = ((particle_id * 67) % 205 + 50, (particle_id * 113) % 205 + 50, (particle_id * 157) % 205 + 50)
+        tint = np.zeros_like(overlay)
+        tint[mask > 0] = color
+        overlay = cv2.addWeighted(overlay, 0.72, tint, 0.28, 0)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(overlay, contours, -1, color, 1)
+        x, y = int(row["centroid_x_px"]), int(row["centroid_y_px"])
+        cv2.putText(overlay, str(particle_id), (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+    return AnalysisResult(pd.DataFrame(rows), overlay, threshold_value)
+
+
 def analyze_image(
     image_rgb: np.ndarray,
     method: str = "watershed",
@@ -109,19 +133,29 @@ def analyze_image(
     else:
         raise ValueError("method must be 'watershed' or 'contours'.")
 
-    order = sorted(range(len(records)), key=lambda i: (records[i]["centroid_y_px"], records[i]["centroid_x_px"]))
-    rows: list[dict[str, float | int]] = []
-    overlay = image_rgb.copy()
-    for particle_id, index in enumerate(order, start=1):
-        row = {"particle_id": particle_id, **records[index]}
-        rows.append(row)
-        mask = masks[index]
-        tint = np.zeros_like(overlay)
-        color = ((particle_id * 67) % 205 + 50, (particle_id * 113) % 205 + 50, (particle_id * 157) % 205 + 50)
-        tint[mask > 0] = color
-        overlay = cv2.addWeighted(overlay, 0.72, tint, 0.28, 0)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(overlay, contours, -1, color, 1)
-        x, y = int(row["centroid_x_px"]), int(row["centroid_y_px"])
-        cv2.putText(overlay, str(particle_id), (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
-    return AnalysisResult(pd.DataFrame(rows), overlay, used_threshold)
+    return _make_result(image_rgb, records, masks, used_threshold)
+
+
+def analyze_yolo_image(
+    image_rgb: np.ndarray,
+    model: object,
+    confidence: float = 0.25,
+    min_area: float = 30,
+) -> AnalysisResult:
+    """Measure each instance mask returned by a YOLO segmentation model."""
+    if image_rgb.ndim != 3 or image_rgb.shape[2] != 3:
+        raise ValueError("Expected an RGB image with three color channels.")
+    predictions = model.predict(source=image_rgb, conf=confidence, verbose=False)
+    records: list[dict[str, float]] = []
+    masks: list[np.ndarray] = []
+    if predictions and predictions[0].masks is not None:
+        height, width = image_rgb.shape[:2]
+        for prediction_mask in predictions[0].masks.data:
+            mask_array = prediction_mask.detach().cpu().numpy()
+            mask_array = cv2.resize(mask_array, (width, height), interpolation=cv2.INTER_NEAREST)
+            mask = (mask_array > 0.5).astype(np.uint8) * 255
+            metrics = _shape_metrics(mask)
+            if metrics is not None and metrics["area_px2"] >= min_area:
+                records.append(metrics)
+                masks.append(mask)
+    return _make_result(image_rgb, records, masks, None)

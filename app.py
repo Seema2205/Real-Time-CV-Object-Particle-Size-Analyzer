@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import tempfile
+
 import cv2
 import numpy as np
 import pandas as pd
@@ -7,10 +10,25 @@ import plotly.express as px
 import streamlit as st
 from PIL import Image
 
-from particle_analyzer import analyze_image
+from particle_analyzer import analyze_image, analyze_yolo_image
 
 
 st.set_page_config(page_title="ParticleScope", page_icon="🔬", layout="wide")
+
+
+@st.cache_resource(show_spinner=False)
+def load_yolo_model(weights: bytes):
+    from ultralytics import YOLO
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as temp_file:
+            temp_file.write(weights)
+            temp_path = temp_file.name
+        return YOLO(temp_path)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
 
 st.markdown(
     """
@@ -26,10 +44,17 @@ st.caption("Computer vision for particle counting, sizing, and size distribution
 
 with st.sidebar:
     st.header("Analysis settings")
-    method = st.radio("Segmentation", ["Watershed", "Contours"], help="Watershed can split touching particles when their centers are distinct.")
-    threshold_mode = st.selectbox("Threshold", ["Otsu (automatic)", "Manual"])
-    threshold = st.slider("Manual threshold", 0, 255, 120, disabled=threshold_mode != "Manual")
-    dark_foreground = st.toggle("Particles are darker than the background", value=True)
+    method = st.radio("Segmentation", ["Watershed", "Contours", "YOLOv8-seg"])
+    if method == "YOLOv8-seg":
+        yolo_weights = st.file_uploader("Trusted YOLOv8-seg weights (.pt)", type=["pt"], help="Use weights trained to recognize your particle types.")
+        confidence = st.slider("Detection confidence", 0.05, 0.95, 0.25, 0.05)
+        st.caption("A general COCO model may not recognize microscope particles. Use particle-trained weights.")
+    else:
+        yolo_weights = None
+        confidence = 0.25
+        threshold_mode = st.selectbox("Threshold", ["Otsu (automatic)", "Manual"])
+        threshold = st.slider("Manual threshold", 0, 255, 120, disabled=threshold_mode != "Manual")
+        dark_foreground = st.toggle("Particles are darker than the background", value=True)
     min_area = st.number_input("Minimum particle area (px²)", min_value=1, value=30, step=5)
     use_calibration = st.checkbox("Apply micron calibration", value=False)
     microns_per_pixel = st.number_input(
@@ -56,13 +81,27 @@ except Exception as exc:
     st.stop()
 
 with st.spinner("Segmenting particles…"):
-    result = analyze_image(
-        image_rgb,
-        method=method.lower(),
-        threshold=None if threshold_mode.startswith("Otsu") else threshold,
-        dark_foreground=dark_foreground,
-        min_area=float(min_area),
-    )
+    try:
+        if method == "YOLOv8-seg":
+            if yolo_weights is None:
+                st.warning("Upload trusted YOLOv8-seg weights trained for your particles to use this mode.")
+                st.stop()
+            model = load_yolo_model(yolo_weights.getvalue())
+            result = analyze_yolo_image(image_rgb, model, confidence=confidence, min_area=float(min_area))
+        else:
+            result = analyze_image(
+                image_rgb,
+                method=method.lower(),
+                threshold=None if threshold_mode.startswith("Otsu") else threshold,
+                dark_foreground=dark_foreground,
+                min_area=float(min_area),
+            )
+    except ImportError:
+        st.error("YOLO support is optional. Install it with: python -m pip install -r requirements-yolo.txt")
+        st.stop()
+    except Exception as exc:
+        st.error(f"Could not run segmentation: {exc}")
+        st.stop()
 
 particles = result.particles.copy()
 if particles.empty:
@@ -83,7 +122,8 @@ left, right = st.columns([1.15, 1])
 with left:
     st.subheader("Segmentation overlay")
     st.image(result.overlay_rgb, use_container_width=True)
-    st.caption(f"{method} segmentation · threshold {result.threshold_value} · minimum area {min_area} px²")
+    threshold_note = f"threshold {result.threshold_value}" if result.threshold_value is not None else f"confidence {confidence:.2f}"
+    st.caption(f"{method} segmentation · {threshold_note} · minimum area {min_area} px²")
 with right:
     st.subheader("Particle size distribution")
     if len(particles):
