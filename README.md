@@ -5,10 +5,12 @@ ParticleScope analyzes microscope and optical images with OpenCV. It detects par
 ## Features
 
 - Upload an image and adjust threshold and minimum particle area.
+- Upload a video and sample frames at a chosen interval.
 - Choose contours, watershed, or YOLOv8-seg with particle-trained weights.
 - View a numbered segmentation overlay.
 - Measure particle area, equivalent diameter, axes, aspect ratio, and centroid.
 - View size distribution charts and download measurements as CSV.
+- View detections per sampled video frame and download frame counts.
 
 ## Run locally
 
@@ -33,4 +35,4 @@ Set **Microns per pixel** to the known distance in microns divided by its measur
 
 ## Limitations
 
-This version analyzes still images. Watershed may over-split or miss touching particles, so check the overlay and adjust the threshold. YOLOv8 needs weights trained for the particles you want to measure; generic weights may not detect microscope samples. Video analysis is not included yet.
+Watershed may over-split or miss touching particles, so check the overlay and adjust the threshold. YOLOv8 needs weights trained for the particles you want to measure; generic weights may not detect microscope samples. Video detections are counted per sampled frame; particles are not tracked between frames. Some video codecs may not open in OpenCV; H.264 MP4 is recommended.

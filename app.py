@@ -10,7 +10,7 @@ import plotly.express as px
 import streamlit as st
 from PIL import Image
 
-from particle_analyzer import analyze_image, analyze_yolo_image
+from particle_analyzer import analyze_image, analyze_video_bytes, analyze_yolo_image
 
 
 st.set_page_config(page_title="ParticleScope", page_icon="🔬", layout="wide")
@@ -44,6 +44,13 @@ st.caption("Computer vision for particle counting, sizing, and size distribution
 
 with st.sidebar:
     st.header("Analysis settings")
+    input_kind = st.radio("Input", ["Image", "Video"])
+    if input_kind == "Video":
+        frame_interval = st.slider("Seconds between sampled frames", 0.25, 10.0, 1.0, 0.25)
+        max_video_frames = st.slider("Maximum frames to analyze", 1, 120, 30)
+    else:
+        frame_interval = 1.0
+        max_video_frames = 30
     method = st.radio("Segmentation", ["Watershed", "Contours", "YOLOv8-seg"])
     if method == "YOLOv8-seg":
         yolo_weights = st.file_uploader("Trusted YOLOv8-seg weights (.pt)", type=["pt"], help="Use weights trained to recognize your particle types.")
@@ -69,33 +76,71 @@ with st.sidebar:
     unit = "µm" if use_calibration else "px"
     st.caption("Turn on calibration to show physical dimensions; otherwise the app reports pixels.")
 
-uploaded = st.file_uploader("Upload a microscope or particle image", type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"])
+if input_kind == "Image":
+    uploaded = st.file_uploader("Upload a microscope or particle image", type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"])
+else:
+    uploaded = st.file_uploader("Upload a microscope or particle video", type=["mp4", "mov", "avi", "mkv", "webm"])
 if uploaded is None:
-    st.info("Upload an image to start. For best results, use a well-lit image with particles that contrast against the background.")
-    st.stop()
-
-try:
-    image_rgb = np.asarray(Image.open(uploaded).convert("RGB"))
-except Exception as exc:
-    st.error(f"Could not read this image: {exc}")
+    target = "image" if input_kind == "Image" else "video"
+    st.info(f"Upload a {target} to start. For best results, use clear particles with contrast against the background.")
     st.stop()
 
 with st.spinner("Segmenting particles…"):
     try:
-        if method == "YOLOv8-seg":
-            if yolo_weights is None:
-                st.warning("Upload trusted YOLOv8-seg weights trained for your particles to use this mode.")
-                st.stop()
-            model = load_yolo_model(yolo_weights.getvalue())
-            result = analyze_yolo_image(image_rgb, model, confidence=confidence, min_area=float(min_area))
-        else:
-            result = analyze_image(
-                image_rgb,
-                method=method.lower(),
-                threshold=None if threshold_mode.startswith("Otsu") else threshold,
-                dark_foreground=dark_foreground,
-                min_area=float(min_area),
+        if input_kind == "Video":
+            if method == "YOLOv8-seg":
+                if yolo_weights is None:
+                    st.warning("Upload trusted YOLOv8-seg weights trained for your particles to use this mode.")
+                    st.stop()
+                model = load_yolo_model(yolo_weights.getvalue())
+                analyze_frame = lambda frame: analyze_yolo_image(frame, model, confidence=confidence, min_area=float(min_area))
+            else:
+                threshold_value = None if threshold_mode.startswith("Otsu") else threshold
+                analyze_frame = lambda frame: analyze_image(
+                    frame,
+                    method=method.lower(),
+                    threshold=threshold_value,
+                    dark_foreground=dark_foreground,
+                    min_area=float(min_area),
+                )
+            video_result = analyze_video_bytes(
+                uploaded.getvalue(),
+                analyze_frame,
+                frame_interval_seconds=frame_interval,
+                max_frames=max_video_frames,
+                filename=uploaded.name,
             )
+            particles = video_result.particles.copy()
+            preview_frames = video_result.preview_frames
+            frame_summary = video_result.frame_summary
+            detection_label = "Particle detections"
+            threshold_note = f"confidence {confidence:.2f}" if method == "YOLOv8-seg" else f"threshold {threshold_value if threshold_value is not None else 'Otsu'}"
+        else:
+            try:
+                image_rgb = np.asarray(Image.open(uploaded).convert("RGB"))
+            except Exception as exc:
+                st.error(f"Could not read this image: {exc}")
+                st.stop()
+            if method == "YOLOv8-seg":
+                if yolo_weights is None:
+                    st.warning("Upload trusted YOLOv8-seg weights trained for your particles to use this mode.")
+                    st.stop()
+                model = load_yolo_model(yolo_weights.getvalue())
+                result = analyze_yolo_image(image_rgb, model, confidence=confidence, min_area=float(min_area))
+                threshold_note = f"confidence {confidence:.2f}"
+            else:
+                result = analyze_image(
+                    image_rgb,
+                    method=method.lower(),
+                    threshold=None if threshold_mode.startswith("Otsu") else threshold,
+                    dark_foreground=dark_foreground,
+                    min_area=float(min_area),
+                )
+                threshold_note = f"threshold {result.threshold_value}"
+            particles = result.particles.copy()
+            preview_frames = []
+            frame_summary = pd.DataFrame()
+            detection_label = "Particles"
     except ImportError:
         st.error("YOLO support is optional. Install it with: python -m pip install -r requirements-yolo.txt")
         st.stop()
@@ -103,7 +148,6 @@ with st.spinner("Segmenting particles…"):
         st.error(f"Could not run segmentation: {exc}")
         st.stop()
 
-particles = result.particles.copy()
 if particles.empty:
     st.warning("No particles matched these settings. Try another threshold or a lower minimum area.")
 else:
@@ -113,7 +157,7 @@ else:
     particles["minor_axis"] = particles["minor_axis_px"] * scale
 
 count_col, mean_col, median_col, area_col = st.columns(4)
-count_col.metric("Particles", f"{len(particles):,}")
+count_col.metric(detection_label, f"{len(particles):,}")
 mean_col.metric(f"Mean diameter ({unit})", f"{particles['equivalent_diameter'].mean():.2f}" if len(particles) else "—")
 median_col.metric(f"Median diameter ({unit})", f"{particles['equivalent_diameter'].median():.2f}" if len(particles) else "—")
 area_col.metric(f"Total area ({unit}²)", f"{particles['area'].sum():,.1f}" if len(particles) else "—")
@@ -121,8 +165,23 @@ area_col.metric(f"Total area ({unit}²)", f"{particles['area'].sum():,.1f}" if l
 left, right = st.columns([1.15, 1])
 with left:
     st.subheader("Segmentation overlay")
-    st.image(result.overlay_rgb, use_container_width=True)
-    threshold_note = f"threshold {result.threshold_value}" if result.threshold_value is not None else f"confidence {confidence:.2f}"
+    if input_kind == "Video":
+        st.caption(f"Analyzed {video_result.processed_frame_count} sampled frames from {video_result.duration_seconds:.1f} seconds of video.")
+        if not frame_summary.empty:
+            frame_chart = px.line(
+                frame_summary,
+                x="time_seconds",
+                y="particle_count",
+                labels={"time_seconds": "Time (seconds)", "particle_count": "Detections"},
+            )
+            st.plotly_chart(frame_chart, use_container_width=True)
+        preview_columns = st.columns(min(2, max(1, len(preview_frames))))
+        for index, (timestamp, overlay_rgb) in enumerate(preview_frames):
+            with preview_columns[index % len(preview_columns)]:
+                st.image(overlay_rgb, caption=f"{timestamp:.2f} seconds", use_container_width=True)
+        st.caption("Detections from different frames are counted separately; the app does not track unique particles across time.")
+    else:
+        st.image(result.overlay_rgb, use_container_width=True)
     st.caption(f"{method} segmentation · {threshold_note} · minimum area {min_area} px²")
 with right:
     st.subheader("Particle size distribution")
@@ -140,7 +199,11 @@ with right:
 
 st.subheader("Particle measurements")
 if len(particles):
-    display = particles[["particle_id", "area", "equivalent_diameter", "major_axis", "minor_axis", "aspect_ratio", "centroid_x_px", "centroid_y_px"]].rename(columns={
+    measurement_columns = ["particle_id", "area", "equivalent_diameter", "major_axis", "minor_axis", "aspect_ratio", "centroid_x_px", "centroid_y_px"]
+    if input_kind == "Video":
+        measurement_columns = ["frame_number", "time_seconds"] + measurement_columns
+    display = particles[measurement_columns].rename(columns={
+        "frame_number": "Frame", "time_seconds": "Time (seconds)",
         "particle_id": "Particle", "area": f"Area ({unit}²)", "equivalent_diameter": f"Eq. diameter ({unit})",
         "major_axis": f"Major axis ({unit})", "minor_axis": f"Minor axis ({unit})", "aspect_ratio": "Aspect ratio",
         "centroid_x_px": "Centroid X (px)", "centroid_y_px": "Centroid Y (px)",
@@ -148,6 +211,9 @@ if len(particles):
     st.dataframe(display.round(3), use_container_width=True, hide_index=True)
     csv = particles.to_csv(index=False).encode("utf-8")
     st.download_button("Download measurements as CSV", data=csv, file_name="particle_measurements.csv", mime="text/csv")
+if input_kind == "Video" and not frame_summary.empty:
+    frame_csv = frame_summary.to_csv(index=False).encode("utf-8")
+    st.download_button("Download per-frame counts as CSV", data=frame_csv, file_name="video_frame_counts.csv", mime="text/csv")
 
 with st.expander("How to interpret these measurements"):
     st.markdown("Equivalent diameter is the diameter of a circle with the same measured area. Aspect ratio is major axis divided by minor axis. Watershed can separate touching particles, but results depend on image contrast and threshold settings. Calibrate microns per pixel against a stage micrometer before interpreting physical sizes.")
