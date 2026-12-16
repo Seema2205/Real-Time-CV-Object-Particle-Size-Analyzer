@@ -156,10 +156,12 @@ else:
     particles["major_axis"] = particles["major_axis_px"] * scale
     particles["minor_axis"] = particles["minor_axis_px"] * scale
 
-count_col, mean_col, median_col, area_col = st.columns(4)
+count_col, d10_col, d50_col, d90_col, mean_col, area_col = st.columns(6)
 count_col.metric(detection_label, f"{len(particles):,}")
+d10_col.metric(f"D10 ({unit})", f"{particles['equivalent_diameter'].quantile(0.10):.2f}" if len(particles) else "—", help="10% of measured particle diameters are at or below this value.")
+d50_col.metric(f"D50 ({unit})", f"{particles['equivalent_diameter'].quantile(0.50):.2f}" if len(particles) else "—", help="The median measured particle diameter.")
+d90_col.metric(f"D90 ({unit})", f"{particles['equivalent_diameter'].quantile(0.90):.2f}" if len(particles) else "—", help="90% of measured particle diameters are at or below this value.")
 mean_col.metric(f"Mean diameter ({unit})", f"{particles['equivalent_diameter'].mean():.2f}" if len(particles) else "—")
-median_col.metric(f"Median diameter ({unit})", f"{particles['equivalent_diameter'].median():.2f}" if len(particles) else "—")
 area_col.metric(f"Total area ({unit}²)", f"{particles['area'].sum():,.1f}" if len(particles) else "—")
 
 left, right = st.columns([1.15, 1])
@@ -216,4 +218,4 @@ if input_kind == "Video" and not frame_summary.empty:
     st.download_button("Download per-frame counts as CSV", data=frame_csv, file_name="video_frame_counts.csv", mime="text/csv")
 
 with st.expander("How to interpret these measurements"):
-    st.markdown("Equivalent diameter is the diameter of a circle with the same measured area. Aspect ratio is major axis divided by minor axis. Watershed can separate touching particles, but results depend on image contrast and threshold settings. Calibrate microns per pixel against a stage micrometer before interpreting physical sizes.")
+    st.markdown("Equivalent diameter is the diameter of a circle with the same measured area. D10, D50, and D90 are number-based size percentiles; D50 is the median. Aspect ratio is major axis divided by minor axis. Watershed can separate touching particles, but results depend on image contrast and threshold settings. Calibrate microns per pixel against a stage micrometer before interpreting physical sizes.")
