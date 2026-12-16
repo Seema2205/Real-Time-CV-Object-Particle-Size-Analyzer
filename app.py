@@ -211,7 +211,14 @@ if len(particles):
         "centroid_x_px": "Centroid X (px)", "centroid_y_px": "Centroid Y (px)",
     })
     st.dataframe(display.round(3), use_container_width=True, hide_index=True)
-    csv = particles.to_csv(index=False).encode("utf-8")
+    report_unit = "um" if use_calibration else "px"
+    export_table = particles.rename(columns={
+        "area": f"reported_area_{report_unit}2",
+        "equivalent_diameter": f"reported_equivalent_diameter_{report_unit}",
+        "major_axis": f"reported_major_axis_{report_unit}",
+        "minor_axis": f"reported_minor_axis_{report_unit}",
+    })
+    csv = export_table.to_csv(index=False).encode("utf-8")
     st.download_button("Download measurements as CSV", data=csv, file_name="particle_measurements.csv", mime="text/csv")
 if input_kind == "Video" and not frame_summary.empty:
     frame_csv = frame_summary.to_csv(index=False).encode("utf-8")

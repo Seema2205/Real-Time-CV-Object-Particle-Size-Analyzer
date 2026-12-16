@@ -11,6 +11,7 @@ ParticleScope analyzes microscope and optical images with OpenCV. It detects par
 - Measure particle area, equivalent diameter, axes, aspect ratio, and centroid.
 - Summarize sizes with D10, D50, and D90 percentiles.
 - View size distribution charts and download measurements as CSV.
+- CSV reports retain raw pixel values and label calibrated result columns with their units.
 - View detections per sampled video frame and download frame counts.
 
 ## Run locally
