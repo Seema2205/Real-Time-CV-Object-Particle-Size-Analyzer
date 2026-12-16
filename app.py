@@ -184,6 +184,21 @@ with left:
         st.caption("Detections from different frames are counted separately; the app does not track unique particles across time.")
     else:
         st.image(result.overlay_rgb, use_container_width=True)
+    overlay_for_download = preview_frames[0][1] if input_kind == "Video" and preview_frames else None
+    if input_kind == "Image":
+        overlay_for_download = result.overlay_rgb
+    if overlay_for_download is not None:
+        encoded_ok, encoded_overlay = cv2.imencode(
+            ".png",
+            cv2.cvtColor(overlay_for_download, cv2.COLOR_RGB2BGR),
+        )
+        if encoded_ok:
+            st.download_button(
+                "Download segmentation overlay",
+                data=encoded_overlay.tobytes(),
+                file_name="particle_overlay.png",
+                mime="image/png",
+            )
     st.caption(f"{method} segmentation · {threshold_note} · minimum area {min_area} px²")
 with right:
     st.subheader("Particle size distribution")
