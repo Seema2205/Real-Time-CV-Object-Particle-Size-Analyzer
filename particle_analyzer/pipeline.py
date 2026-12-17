@@ -23,11 +23,11 @@ def _threshold(gray: np.ndarray, value: int | None, dark_foreground: bool) -> tu
     return mask, int(value)
 
 
-def _watershed_labels(image_bgr: np.ndarray, foreground: np.ndarray) -> np.ndarray:
+def _watershed_labels(image_bgr: np.ndarray, foreground: np.ndarray, peak_ratio: float) -> np.ndarray:
     kernel = np.ones((3, 3), np.uint8)
     sure_bg = cv2.dilate(foreground, kernel, iterations=2)
     distance = cv2.distanceTransform(foreground, cv2.DIST_L2, 5)
-    peak_cutoff = max(1.0, float(distance.max()) * 0.35)
+    peak_cutoff = max(1.0, float(distance.max()) * peak_ratio)
     _, sure_fg = cv2.threshold(distance, peak_cutoff, 255, 0)
     sure_fg = sure_fg.astype(np.uint8)
     unknown = cv2.subtract(sure_bg, sure_fg)
@@ -99,20 +99,30 @@ def analyze_image(
     threshold: int | None = None,
     dark_foreground: bool = True,
     min_area: float = 30,
+    morphology_kernel_size: int = 3,
+    morphology_iterations: int = 1,
+    watershed_peak_ratio: float = 0.35,
 ) -> AnalysisResult:
     """Segment particles and compute basic 2D geometric measurements."""
     if image_rgb.ndim != 3 or image_rgb.shape[2] != 3:
         raise ValueError("Expected an RGB image with three color channels.")
+    if morphology_kernel_size < 1 or morphology_kernel_size % 2 == 0:
+        raise ValueError("Morphology kernel size must be a positive odd number.")
+    if morphology_iterations < 0:
+        raise ValueError("Morphology iterations cannot be negative.")
+    if not 0 < watershed_peak_ratio <= 1:
+        raise ValueError("Watershed peak ratio must be greater than zero and at most one.")
     image_bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     foreground, used_threshold = _threshold(gray, threshold, dark_foreground)
-    kernel = np.ones((3, 3), np.uint8)
-    foreground = cv2.morphologyEx(foreground, cv2.MORPH_OPEN, kernel, iterations=1)
+    if morphology_iterations:
+        kernel = np.ones((morphology_kernel_size, morphology_kernel_size), np.uint8)
+        foreground = cv2.morphologyEx(foreground, cv2.MORPH_OPEN, kernel, iterations=morphology_iterations)
 
     records: list[dict[str, float | int]] = []
     masks: list[np.ndarray] = []
     if method == "watershed":
-        labels = _watershed_labels(image_bgr, foreground)
+        labels = _watershed_labels(image_bgr, foreground, watershed_peak_ratio)
         for label in np.unique(labels):
             if label <= 1:
                 continue

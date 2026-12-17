@@ -62,6 +62,19 @@ with st.sidebar:
         threshold_mode = st.selectbox("Threshold", ["Otsu (automatic)", "Manual"])
         threshold = st.slider("Manual threshold", 0, 255, 120, disabled=threshold_mode != "Manual")
         dark_foreground = st.toggle("Particles are darker than the background", value=True)
+        morphology_kernel_size = st.select_slider("Cleanup kernel size", options=[3, 5, 7], value=3)
+        morphology_iterations = st.slider("Noise cleanup iterations", 0, 3, 1)
+        if method == "Watershed":
+            watershed_peak_ratio = st.slider(
+                "Watershed split sensitivity",
+                0.15,
+                0.80,
+                0.35,
+                0.05,
+                help="Lower values create more watershed seeds and may split touching particles more aggressively.",
+            )
+        else:
+            watershed_peak_ratio = 0.35
     min_area = st.number_input("Minimum particle area (px²)", min_value=1, value=30, step=5)
     use_calibration = st.checkbox("Apply micron calibration", value=False)
     microns_per_pixel = st.number_input(
@@ -102,6 +115,9 @@ with st.spinner("Segmenting particles…"):
                     threshold=threshold_value,
                     dark_foreground=dark_foreground,
                     min_area=float(min_area),
+                    morphology_kernel_size=morphology_kernel_size,
+                    morphology_iterations=morphology_iterations,
+                    watershed_peak_ratio=watershed_peak_ratio,
                 )
             video_result = analyze_video_bytes(
                 uploaded.getvalue(),
@@ -135,6 +151,9 @@ with st.spinner("Segmenting particles…"):
                     threshold=None if threshold_mode.startswith("Otsu") else threshold,
                     dark_foreground=dark_foreground,
                     min_area=float(min_area),
+                    morphology_kernel_size=morphology_kernel_size,
+                    morphology_iterations=morphology_iterations,
+                    watershed_peak_ratio=watershed_peak_ratio,
                 )
                 threshold_note = f"threshold {result.threshold_value}"
             particles = result.particles.copy()

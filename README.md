@@ -7,6 +7,7 @@ ParticleScope analyzes microscope and optical images with OpenCV. It detects par
 - Upload an image and adjust threshold and minimum particle area.
 - Upload a video and sample frames at a chosen interval.
 - Choose contours, watershed, or YOLOv8-seg with particle-trained weights.
+- Tune thresholding, noise cleanup, and watershed splitting.
 - View a numbered segmentation overlay.
 - Download the overlay as a PNG image.
 - Measure particle area, equivalent diameter, axes, aspect ratio, and centroid.
