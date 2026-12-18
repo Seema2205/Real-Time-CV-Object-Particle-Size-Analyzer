@@ -10,7 +10,7 @@ import plotly.express as px
 import streamlit as st
 from PIL import Image
 
-from particle_analyzer import analyze_image, analyze_video_bytes, analyze_yolo_image
+from particle_analyzer import analyze_image, analyze_image_batch, analyze_video_bytes, analyze_yolo_image
 
 
 st.set_page_config(page_title="ParticleScope", page_icon="🔬", layout="wide")
@@ -90,10 +90,14 @@ with st.sidebar:
     st.caption("Turn on calibration to show physical dimensions; otherwise the app reports pixels.")
 
 if input_kind == "Image":
-    uploaded = st.file_uploader("Upload a microscope or particle image", type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"])
+    uploaded = st.file_uploader(
+        "Upload microscope or particle images",
+        type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"],
+        accept_multiple_files=True,
+    )
 else:
     uploaded = st.file_uploader("Upload a microscope or particle video", type=["mp4", "mov", "avi", "mkv", "webm"])
-if uploaded is None:
+if (input_kind == "Image" and not uploaded) or (input_kind == "Video" and uploaded is None):
     target = "image" if input_kind == "Image" else "video"
     st.info(f"Upload a {target} to start. For best results, use clear particles with contrast against the background.")
     st.stop()
@@ -129,37 +133,46 @@ with st.spinner("Segmenting particles…"):
             particles = video_result.particles.copy()
             preview_frames = video_result.preview_frames
             frame_summary = video_result.frame_summary
+            image_summary = pd.DataFrame()
+            image_overlays = []
             detection_label = "Particle detections"
             threshold_note = f"confidence {confidence:.2f}" if method == "YOLOv8-seg" else f"threshold {threshold_value if threshold_value is not None else 'Otsu'}"
         else:
+            named_images = []
             try:
-                image_rgb = np.asarray(Image.open(uploaded).convert("RGB"))
+                for image_file in uploaded:
+                    image_rgb = np.asarray(Image.open(image_file).convert("RGB"))
+                    named_images.append((image_file.name, image_rgb))
             except Exception as exc:
-                st.error(f"Could not read this image: {exc}")
+                st.error(f"Could not read an uploaded image: {exc}")
                 st.stop()
             if method == "YOLOv8-seg":
                 if yolo_weights is None:
                     st.warning("Upload trusted YOLOv8-seg weights trained for your particles to use this mode.")
                     st.stop()
                 model = load_yolo_model(yolo_weights.getvalue())
-                result = analyze_yolo_image(image_rgb, model, confidence=confidence, min_area=float(min_area))
+                analyze_frame = lambda frame: analyze_yolo_image(frame, model, confidence=confidence, min_area=float(min_area))
                 threshold_note = f"confidence {confidence:.2f}"
             else:
-                result = analyze_image(
-                    image_rgb,
+                threshold_value = None if threshold_mode.startswith("Otsu") else threshold
+                analyze_frame = lambda frame: analyze_image(
+                    frame,
                     method=method.lower(),
-                    threshold=None if threshold_mode.startswith("Otsu") else threshold,
+                    threshold=threshold_value,
                     dark_foreground=dark_foreground,
                     min_area=float(min_area),
                     morphology_kernel_size=morphology_kernel_size,
                     morphology_iterations=morphology_iterations,
                     watershed_peak_ratio=watershed_peak_ratio,
                 )
-                threshold_note = f"threshold {result.threshold_value}"
-            particles = result.particles.copy()
+                threshold_note = f"threshold {threshold_value if threshold_value is not None else 'Otsu'}"
+            batch_result = analyze_image_batch(named_images, analyze_frame)
+            particles = batch_result.particles.copy()
+            image_summary = batch_result.image_summary
+            image_overlays = batch_result.overlays
             preview_frames = []
             frame_summary = pd.DataFrame()
-            detection_label = "Particles"
+            detection_label = "Particle detections" if len(named_images) > 1 else "Particles"
     except ImportError:
         st.error("YOLO support is optional. Install it with: python -m pip install -r requirements-yolo.txt")
         st.stop()
@@ -201,23 +214,36 @@ with left:
             with preview_columns[index % len(preview_columns)]:
                 st.image(overlay_rgb, caption=f"{timestamp:.2f} seconds", use_container_width=True)
         st.caption("Detections from different frames are counted separately; the app does not track unique particles across time.")
+        overlay_for_download = preview_frames[0][1] if preview_frames else None
+        if overlay_for_download is not None:
+            encoded_ok, encoded_overlay = cv2.imencode(".png", cv2.cvtColor(overlay_for_download, cv2.COLOR_RGB2BGR))
+            if encoded_ok:
+                st.download_button("Download first frame overlay", data=encoded_overlay.tobytes(), file_name="particle_video_overlay.png", mime="image/png")
     else:
-        st.image(result.overlay_rgb, use_container_width=True)
-    overlay_for_download = preview_frames[0][1] if input_kind == "Video" and preview_frames else None
-    if input_kind == "Image":
-        overlay_for_download = result.overlay_rgb
-    if overlay_for_download is not None:
-        encoded_ok, encoded_overlay = cv2.imencode(
-            ".png",
-            cv2.cvtColor(overlay_for_download, cv2.COLOR_RGB2BGR),
-        )
-        if encoded_ok:
-            st.download_button(
-                "Download segmentation overlay",
-                data=encoded_overlay.tobytes(),
-                file_name="particle_overlay.png",
-                mime="image/png",
+        if len(image_summary) > 1:
+            st.caption(f"Analyzed {len(image_summary)} images. Counts are grouped by source image in the chart and CSV.")
+            image_chart = px.bar(
+                image_summary,
+                x="source_image",
+                y="particle_count",
+                labels={"source_image": "Image", "particle_count": "Particles"},
             )
+            st.plotly_chart(image_chart, use_container_width=True)
+        overlay_columns = st.columns(2)
+        for index, (filename, overlay_rgb, _) in enumerate(image_overlays):
+            with overlay_columns[index % len(overlay_columns)]:
+                st.image(overlay_rgb, caption=filename, use_container_width=True)
+                encoded_ok, encoded_overlay = cv2.imencode(".png", cv2.cvtColor(overlay_rgb, cv2.COLOR_RGB2BGR))
+                if encoded_ok:
+                    st.download_button(
+                        "Download overlay PNG",
+                        data=encoded_overlay.tobytes(),
+                        file_name=f"{filename.rsplit('.', 1)[0]}_overlay.png",
+                        mime="image/png",
+                        key=f"overlay_download_{index}",
+                    )
+        image_summary_csv = image_summary.to_csv(index=False).encode("utf-8")
+        st.download_button("Download image counts as CSV", data=image_summary_csv, file_name="image_particle_counts.csv", mime="text/csv")
     st.caption(f"{method} segmentation · {threshold_note} · minimum area {min_area} px²")
 with right:
     st.subheader("Particle size distribution")
@@ -238,8 +264,10 @@ if len(particles):
     measurement_columns = ["particle_id", "area", "equivalent_diameter", "major_axis", "minor_axis", "aspect_ratio", "centroid_x_px", "centroid_y_px"]
     if input_kind == "Video":
         measurement_columns = ["frame_number", "time_seconds"] + measurement_columns
+    else:
+        measurement_columns = ["image_number", "source_image"] + measurement_columns
     display = particles[measurement_columns].rename(columns={
-        "frame_number": "Frame", "time_seconds": "Time (seconds)",
+        "frame_number": "Frame", "time_seconds": "Time (seconds)", "image_number": "Image number", "source_image": "Source image",
         "particle_id": "Particle", "area": f"Area ({unit}²)", "equivalent_diameter": f"Eq. diameter ({unit})",
         "major_axis": f"Major axis ({unit})", "minor_axis": f"Minor axis ({unit})", "aspect_ratio": "Aspect ratio",
         "centroid_x_px": "Centroid X (px)", "centroid_y_px": "Centroid Y (px)",
