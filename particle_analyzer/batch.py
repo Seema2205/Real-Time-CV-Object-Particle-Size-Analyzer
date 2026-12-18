@@ -31,11 +31,13 @@ def analyze_image_batch(
             "image_number": image_number,
             "source_image": filename,
             "particle_count": len(result.particles),
+            "threshold_value": result.threshold_value,
         })
         if not result.particles.empty:
             measurements = result.particles.copy()
             measurements.insert(0, "source_image", filename)
             measurements.insert(1, "image_number", image_number)
+            measurements.insert(2, "threshold_value", result.threshold_value)
             particle_tables.append(measurements)
         overlays.append((filename, result.overlay_rgb, result.threshold_value))
 

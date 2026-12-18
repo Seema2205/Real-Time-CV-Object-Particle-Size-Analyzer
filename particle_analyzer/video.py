@@ -80,11 +80,13 @@ def analyze_video_bytes(
                     "frame_number": frame_number,
                     "time_seconds": timestamp,
                     "particle_count": count,
+                    "threshold_value": result.threshold_value,
                 })
                 if count:
                     table = result.particles.copy()
                     table.insert(0, "time_seconds", timestamp)
                     table.insert(0, "frame_number", frame_number)
+                    table.insert(2, "threshold_value", result.threshold_value)
                     particle_tables.append(table)
                 if len(preview_frames) < 4:
                     preview_frames.append((timestamp, result.overlay_rgb))
