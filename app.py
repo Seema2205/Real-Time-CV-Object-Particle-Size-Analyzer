@@ -187,6 +187,21 @@ else:
     particles["equivalent_diameter"] = particles["equivalent_diameter_px"] * scale
     particles["major_axis"] = particles["major_axis_px"] * scale
     particles["minor_axis"] = particles["minor_axis_px"] * scale
+    particles["input_type"] = input_kind.lower()
+    particles["segmentation_method"] = method.lower()
+    particles["minimum_area_px2"] = float(min_area)
+    particles["microns_per_pixel"] = microns_per_pixel if use_calibration else np.nan
+    if input_kind == "Video":
+        particles["source_video"] = uploaded.name
+    if method == "YOLOv8-seg":
+        particles["confidence_threshold"] = confidence
+    else:
+        particles["threshold_mode"] = "Otsu automatic" if threshold_mode.startswith("Otsu") else "Manual"
+        particles["dark_foreground"] = dark_foreground
+        particles["morphology_kernel_size"] = morphology_kernel_size
+        particles["morphology_iterations"] = morphology_iterations
+        if method == "Watershed":
+            particles["watershed_peak_ratio"] = watershed_peak_ratio
 
 count_col, d10_col, d50_col, d90_col, mean_col, area_col = st.columns(6)
 count_col.metric(detection_label, f"{len(particles):,}")

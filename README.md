@@ -15,6 +15,7 @@ ParticleScope analyzes microscope and optical images with OpenCV. It detects par
 - View size distribution charts and download measurements as CSV.
 - Compare particle counts across uploaded images.
 - CSV reports retain raw pixel values and label calibrated result columns with their units.
+- Measurement exports include the source image/frame and the settings used for each result.
 - View detections per sampled video frame and download frame counts.
 
 ## Run locally
