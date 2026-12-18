@@ -13,7 +13,7 @@ from PIL import Image
 from particle_analyzer import analyze_image, analyze_image_batch, analyze_video_bytes, analyze_yolo_image
 
 
-st.set_page_config(page_title="ParticleScope", page_icon="🔬", layout="wide")
+st.set_page_config(page_title="ParticleScope", layout="wide")
 
 
 @st.cache_resource(show_spinner=False)
@@ -39,7 +39,7 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-st.title("🔬 ParticleScope")
+st.title(" ParticleScope")
 st.caption("Computer vision for particle counting, sizing, and size distribution analysis.")
 
 with st.sidebar:
