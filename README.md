@@ -29,6 +29,17 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
+## Deploy to Streamlit Community Cloud
+
+1. Push this project to a GitHub repository.
+2. Open [Streamlit Community Cloud](https://share.streamlit.io/) and sign in with GitHub.
+3. Create an app and select this repository, the `main` branch, and `app.py` as the entry point.
+4. Deploy the app. Community Cloud installs the packages listed in `requirements.txt`.
+
+The standard deployment supports the OpenCV contour and watershed methods. YOLOv8 is optional and needs compatible particle-trained weights; the weights file is not included in this repository. To use YOLO in a cloud deployment, configure the deployment to install the packages in `requirements-yolo.txt` and provide the model weights through a suitable private or hosted storage setup.
+
+The app's visual theme is set in `.streamlit/config.toml` and applies locally and in Community Cloud.
+
 YOLOv8 support is optional. Install it when you want to use a trusted segmentation model:
 
 ```powershell
