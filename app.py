@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import io
 import os
 import tempfile
+import zipfile
 
 import cv2
 import numpy as np
@@ -229,11 +231,20 @@ with left:
             with preview_columns[index % len(preview_columns)]:
                 st.image(overlay_rgb, caption=f"{timestamp:.2f} seconds", use_container_width=True)
         st.caption("Detections from different frames are counted separately; the app does not track unique particles across time.")
-        overlay_for_download = preview_frames[0][1] if preview_frames else None
-        if overlay_for_download is not None:
-            encoded_ok, encoded_overlay = cv2.imencode(".png", cv2.cvtColor(overlay_for_download, cv2.COLOR_RGB2BGR))
-            if encoded_ok:
-                st.download_button("Download first frame overlay", data=encoded_overlay.tobytes(), file_name="particle_video_overlay.png", mime="image/png")
+        if preview_frames:
+            overlay_archive = io.BytesIO()
+            with zipfile.ZipFile(overlay_archive, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for index, (timestamp, overlay_rgb) in enumerate(preview_frames, start=1):
+                    encoded_ok, encoded_overlay = cv2.imencode(".png", cv2.cvtColor(overlay_rgb, cv2.COLOR_RGB2BGR))
+                    if encoded_ok:
+                        archive.writestr(f"frame_{index}_{timestamp:.2f}s.png", encoded_overlay.tobytes())
+            if archive.namelist():
+                st.download_button(
+                    "Download preview overlays (ZIP)",
+                    data=overlay_archive.getvalue(),
+                    file_name="particle_video_overlays.zip",
+                    mime="application/zip",
+                )
     else:
         if len(image_summary) > 1:
             st.caption(f"Analyzed {len(image_summary)} images. Counts are grouped by source image in the chart and CSV.")
